@@ -304,7 +304,10 @@ vector<su2double>& CMutationTCLib::ComputeTemperatures(vector<su2double>& val_rh
   energies[0] = rhoE - rhoEvel - rhotke;
   energies[1] = rhoEve;
 
-  mix->setState(rhos.data(), energies.data(), 0, NEWTON_ROBUST);
+  if (NoneqStateModel == "2T")
+    mix->setState(rhos.data(), energies.data(), 0, NEWTON_ROBUST, T_old, Tve_old);
+  else
+    mix->setState(rhos.data(), energies.data(), 0, NEWTON_ROBUST);
 
   mix->getTemperatures(temperatures.data());
 
