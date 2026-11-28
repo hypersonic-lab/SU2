@@ -176,7 +176,7 @@ vector<su2double>& CChemGen::ComputeNetProductionRates(bool implicit, const su2d
   //return ws;
 
   /*--- For Infinite Rate EDC / EDM ---*/
-  double omegaF, taustar, xi, gamma_L2, turb_dissipation, eddy_nu_viscosity, minimumY, Y_P;
+  double omegaF, taustar, xi, gamma_L2, turb_dissipation, eddy_nu_viscosity, minimumY, Y_P, kappa;
   const double betastar = 0.09, Ctau = 0.41, Cgamma2 = 4.6; // same as in default SST model -- make it such that it's not hard-coded
   std::array<double, n_species> ws2 = {0.0};
 
@@ -192,8 +192,10 @@ vector<su2double>& CChemGen::ComputeNetProductionRates(bool implicit, const su2d
   Y_P = MassFrac[indexP1]+MassFrac[indexP2];
   minimumY = std::min({MassFrac[indexF], MassFrac[indexOx]/s_stoich, (Y_P)/(1+s_stoich)});
   xi = ((Y_P)/(1+s_stoich))/(minimumY + (Y_P)/(1+s_stoich));
-  if (std::isnan(xi)) xi = 1;
-  omegaF = std::abs((1/taustar)*(xi*gamma_L2/(1-xi*gamma_L2))*minimumY);
+  if (std::isnan(xi)) xi = 0;
+  /*--- stop it from going negative (outer max) and clip it at 1 (inner min) ---*/
+  kappa = std::max(std::min((xi*gamma_L2/(1-xi*gamma_L2)),1.0),0.0);
+  omegaF = (1.0/taustar)*kappa*minimumY;
   
   ws2[indexF] = -omegaF;
   ws2[indexOx] = -omegaF*s_stoich;
