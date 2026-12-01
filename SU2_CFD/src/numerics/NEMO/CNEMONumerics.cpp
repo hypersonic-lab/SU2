@@ -224,6 +224,7 @@ void CNEMONumerics::GetViscousProjFlux(const su2double *val_primvar,
                                        su2double val_eddy_viscosity,
                                        su2double val_therm_conductivity,
                                        su2double val_therm_conductivity_ve,
+                                       su2double val_turb_ke, // Added by RSCD
                                        const CConfig *config) {
 
   // Requires a slightly non-standard primitive vector:
@@ -266,25 +267,30 @@ void CNEMONumerics::GetViscousProjFlux(const su2double *val_primvar,
   const auto& Cs = fluidmodel->GetSpeciesCharge();
 
 /* Added by RSCD for NEMO_RANS ---*/
-  su2double Mass = 0.0;
+  /*--- Mixture gas constant R_mix = Ru*sum(Y_s/M_s); V holds edge mass fractions Y_s. ---*/ // Added by RSCD
+  su2double sumYoverM = 0.0;                                       // Added by RSCD
   for (auto iSpecies=0ul; iSpecies<nSpecies; iSpecies++)
-    Mass += V_i[iSpecies]/rho*Ms[iSpecies];
+    sumYoverM += V[iSpecies]/Ms[iSpecies];                         // Added by RSCD
 
-  const su2double cp_tr = V[RHOCVTR_INDEX]/rho + UNIVERSAL_GAS_CONSTANT*1000.0/Mass; 
+  const su2double cp_tr = V[RHOCVTR_INDEX]/rho + UNIVERSAL_GAS_CONSTANT*1000.0*sumYoverM; // Added by RSCD
   const su2double cp_ve = V[RHOCVVE_INDEX]/rho;
   const su2double ktr_eff = ktr + val_eddy_viscosity*cp_tr/Prandtl_Turb;
   const su2double kve_eff = kve + val_eddy_viscosity*cp_ve/Prandtl_Turb;
+
+  /*--- Turbulent species diffusivity D_t = mu_t/(rho*Sc_t), same for all species ---*/ // Added by RSCD
+  const su2double Dt = val_eddy_viscosity/(rho*config->GetSchmidt_Number_Turbulent()); // Added by RSCD
 
   /*--- Pre-compute mixture quantities ---*/  //TODO
   su2double Vector[MAXNDIM] = {0.0};
   for (auto iDim = 0; iDim < nDim; iDim++) {
     for (auto iSpecies = nEl; iSpecies < nSpecies; iSpecies++) {
-      Vector[iDim] += rho*Ds[iSpecies]*GV[RHOS_INDEX+iSpecies][iDim];
+      Vector[iDim] += rho*(Ds[iSpecies]+Dt)*GV[RHOS_INDEX+iSpecies][iDim]; // Added by RSCD
     }
   }
 
   /*--- Compute the viscous stress tensor ---*/
-  ComputeStressTensor(nDim,tau,val_gradprimvar+VEL_INDEX, mu);
+  /*--- Includes the isotropic Reynolds stress -2/3*rho*k (zero unless SST) ---*/ // Added by RSCD
+  ComputeStressTensor(nDim,tau,val_gradprimvar+VEL_INDEX, mu, rho, val_turb_ke); // Added by RSCD
 
   /*--- Populate entries in the viscous flux vector ---*/
   for (auto iDim = 0ul; iDim < nDim; iDim++) {
@@ -292,10 +298,10 @@ void CNEMONumerics::GetViscousProjFlux(const su2double *val_primvar,
     /*--- Species diffusion velocity ---*/
     if (nEl == 1) Flux_Tensor[0][iDim] = 0.0; // Ambipolar diffusion for electron is handled differently than heavy species below
     for (auto iSpecies = nEl; iSpecies < nSpecies; iSpecies++) {
-      Flux_Tensor[iSpecies][iDim] = rho*Ds[iSpecies]*GV[RHOS_INDEX+iSpecies][iDim]
+      Flux_Tensor[iSpecies][iDim] = rho*(Ds[iSpecies]+Dt)*GV[RHOS_INDEX+iSpecies][iDim] // Added by RSCD
           - V[RHOS_INDEX+iSpecies]*Vector[iDim];
       if (nEl == 1){                   
-        Flux_Tensor[0][iDim] += -1.0 * Ms[0] * Flux_Tensor[iSpecies][iDim] * Cs[iSpecies] / Ms[iSpecies];
+        Flux_Tensor[0][iDim] += -Ms[0]/Cs[0] * Flux_Tensor[iSpecies][iDim] * Cs[iSpecies] / Ms[iSpecies]; // Added by RSCD (zero current: j_e = -(M_e/C_e) sum C_s j_s/M_s; was -M_e sum ..., wrong sign)
       }
     }
 

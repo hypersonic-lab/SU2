@@ -157,6 +157,7 @@ CNumerics::ResidualType<> CAvgGrad_NEMO::ComputeResidual(const CConfig *config) 
   GetViscousProjFlux(Mean_PrimVar, Mean_GradPrimVar, Mean_Eve, Normal,
                      Mean_Diffusion_Coeff, Mean_Laminar_Viscosity, Mean_Eddy_Viscosity,
                      Mean_Thermal_Conductivity, Mean_Thermal_Conductivity_ve,
+                     0.5*(turb_ke_i + turb_ke_j), // Added by RSCD
                      config);
 
 
@@ -337,6 +338,7 @@ CNumerics::ResidualType<> CAvgGradCorrected_NEMO::ComputeResidual(const CConfig 
                      Mean_Eddy_Viscosity,
                      Mean_Thermal_Conductivity,
                      Mean_Thermal_Conductivity_ve,
+                     0.5*(turb_ke_i + turb_ke_j), // Added by RSCD
                      config);
 
   /*--- Update viscous residual ---*/

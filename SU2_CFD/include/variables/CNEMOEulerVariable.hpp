@@ -177,18 +177,19 @@ class CNEMOEulerVariable : public CFlowVariable {
   bool SetPrimVar(unsigned long iPoint, CFluidModel *FluidModel) override;
 
   /*!
-  * \brief Set all the primitive and secondary variables from the conserved vector.
-  */
-  bool Cons2PrimVar(su2double *U, su2double *V, su2double *dPdU,
-                    su2double *dTdU, su2double *dTvedU, su2double *val_eves,
-                    su2double *val_Cvves);
+   * \brief Set all the primitive variables, removing rho*k (SST) from rhoE first. // Added by RSCD
+   * \param[in] turb_ke - Turbulent kinetic energy at the point.                   // Added by RSCD
+   */
+  bool SetPrimVar(unsigned long iPoint, su2double turb_ke, CNEMOGas *FluidModel) override; // Added by RSCD
 
   /*!
-  * \brief Set all the primitive and secondary variables from the conserved vector.- Added by RSCD
+  * \brief Set all the primitive and secondary variables from the conserved vector.
+  * \param[in] turb_ke - Turbulent kinetic energy (SST); rho*k is removed from rhoE
+  *                      before solving for the temperatures. Zero for laminar flow.
   */
   bool Cons2PrimVar(su2double *U, su2double *V, su2double *dPdU,
                     su2double *dTdU, su2double *dTvedU, su2double *val_eves,
-                    su2double *val_Cvves, su2double turb_ke);
+                    su2double *val_Cvves, su2double turb_ke = 0.0); // Added by RSCD
 
   /*---------------------------------------*/
   /*---   Specific variable routines    ---*/

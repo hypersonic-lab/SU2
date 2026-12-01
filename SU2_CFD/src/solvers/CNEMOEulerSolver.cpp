@@ -146,6 +146,7 @@ CNEMOEulerSolver::CNEMOEulerSolver(CGeometry *geometry, CConfig *config,
   Velocity_Inf        = config->GetVelocity_FreeStreamND();
   Temperature_Inf     = config->GetTemperature_FreeStreamND();
   Temperature_ve_Inf  = config->GetTemperature_ve_FreeStreamND();
+  Tke_Inf             = config->GetTke_FreeStreamND(); // Added by RSCD (zero unless SST, see SetNondimensionalization)
 
   /*--- Initialize the secondary values for direct derivative approxiations ---*/
   switch(direct_diff) {
@@ -210,16 +211,8 @@ CNEMOEulerSolver::CNEMOEulerSolver(CGeometry *geometry, CConfig *config,
   }
   SetBaseClassPointerToNodes();
 
-/* Todo: Look into it and fix it - RSCD  
-  const bool turbulent = (config->GetKind_Turb_Model() != TURB_MODEL::NONE);
-  const bool tkeNeeded = ((turbulent) && (config->GetKind_Turb_Model() == TURB_MODEL::SST));
-  su2double turb_ke;
-  if (tkeNeeded) turb_ke = config->GetTke_FreeStream();
-
-  if (tkeNeeded) node_infty->SetPrimVar(0, turb_ke, static_cast<CNEMOGas*>(FluidModel)); 
-  else node_infty->SetPrimVar(0, FluidModel);
-*/
-  node_infty->SetPrimVar(0, FluidModel);
+  /*--- The freestream rhoE includes rho*k (SST), so remove it when computing T, Tve. ---*/ // Added by RSCD
+  node_infty->SetPrimVar(0, Tke_Inf, static_cast<CNEMOGas*>(FluidModel)); // Added by RSCD
 
   /*--- Initial comms. ---*/
 
@@ -762,7 +755,7 @@ void CNEMOEulerSolver::Source_Residual(CGeometry *geometry, CSolver **solver_con
   const bool monoatomic = config->GetMonoatomic();
   const bool axisymm    = config->GetAxisymmetric();
   const bool viscous    = config->GetViscous();
-  const bool rans       = (config->GetKind_Turb_Model() != TURB_MODEL::NONE);
+  const bool tkeNeeded  = (config->GetKind_Turb_Model() == TURB_MODEL::SST); // Added by RSCD (only SST has k; SA's variable 0 is nu_tilde)
 
   CNumerics* numerics = numerics_container[SOURCE_FIRST_TERM];
 
@@ -865,8 +858,8 @@ void CNEMOEulerSolver::Source_Residual(CGeometry *geometry, CSolver **solver_con
         /*--- Vib-el. thermal conductivity ---*/
         numerics->SetThermalConductivity_ve(nodes->GetThermalConductivity_ve(iPoint), 0.0);
 
-        /*--- Set turbulence kinetic energy ---*/
-        if (rans){
+        /*--- Set turbulence kinetic energy (SST only; SA has no k) ---*/ // Added by RSCD
+        if (tkeNeeded){                                                   // Added by RSCD
           CVariable* turbNodes = solver_container[TURB_SOL]->GetNodes();
           numerics->SetTurbKineticEnergy(turbNodes->GetSolution(iPoint,0), 0.0);
         }
@@ -1383,7 +1376,7 @@ void CNEMOEulerSolver::SetNondimensionalization(CConfig *config, unsigned short 
       else if (config->GetSystemMeasurements() == US) Unit << "lbf.s/ft^2";
       NonDimTable << "Viscosity" << config->GetViscosity_FreeStream() << config->GetViscosity_Ref() << Unit.str() << config->GetViscosity_FreeStreamND();
       Unit.str("");
-      if (turbulent){
+      if (tkeNeeded){ // Added by RSCD (k and omega exist only for SST; for SA these rows printed 0/0 = nan)
         if      (config->GetSystemMeasurements() == SI) Unit << "m^2/s^2";
         else if (config->GetSystemMeasurements() == US) Unit << "ft^2/s^2";
         NonDimTable << "Turb. Kin. Energy" << config->GetTke_FreeStream() << config->GetTke_FreeStream()/config->GetTke_FreeStreamND() << Unit.str() << config->GetTke_FreeStreamND();
@@ -1544,6 +1537,12 @@ void CNEMOEulerSolver::BC_Far_Field(CGeometry *geometry,
 
     /*--- Check if the node belongs to the domain (i.e, not a halo node) ---*/
     if (geometry->nodes->GetDomain(iPoint)) {
+
+      /*--- Store the far-field state so the scalar (turbulence) far-field BC sees it
+       (CScalarSolver::BC_Far_Field reads it through GetCharacPrimVar). ---*/        // Added by RSCD
+      const su2double* V_inf = node_infty->GetPrimitive(0);                         // Added by RSCD
+      for (auto iVar = 0u; iVar < nPrimVar; iVar++)                                 // Added by RSCD
+        CharacPrimVar[val_marker](iVertex, iVar) = V_inf[iVar];                      // Added by RSCD
 
       /*--- Retrieve index of the closest interior node ---*/
       const auto Point_Normal = geometry->vertex[val_marker][iVertex]
@@ -2091,8 +2090,8 @@ void CNEMOEulerSolver::BC_Outlet(CGeometry *geometry, CSolver **solver_container
           U_outlet[nSpecies+iDim] = Velocity[iDim]*Density;
 
         U_outlet[nVar-2] = (energies[0] + 0.5*Velocity2) * Density;
-        if(tkeNeeded) U_outlet[nVar-2] += Density * GetTke_Inf();
-	U_outlet[nVar-1] = energies[1] * Density;
+        if(tkeNeeded) U_outlet[nVar-2] += Density * GetTke_Inf(); // Added by RSCD (Tke_Inf is now set in the constructor)
+        U_outlet[nVar-1] = energies[1] * Density; // Added by RSCD (tab -> spaces)
 
       }
 
@@ -2219,7 +2218,7 @@ void CNEMOEulerSolver::BC_Supersonic_Inlet(
   CNEMOEulerVariable node_inlet(Pressure, Mass_Frac, Mvec, Temperature,
                                 Temperature_ve, 1, nDim, nVar, nPrimVar,
                                 nPrimVarGrad, config, FluidModel);
-  node_inlet.SetPrimVar(0, FluidModel);
+  node_inlet.SetPrimVar(0, Tke_Inf, static_cast<CNEMOGas*>(FluidModel)); // Added by RSCD
 
   su2double Normal[MAXNDIM] = {0.0};
 
@@ -2247,6 +2246,11 @@ void CNEMOEulerSolver::BC_Supersonic_Inlet(
                                    node_inlet.GetSolution(0));
     conv_numerics->SetPrimitive(nodes->GetPrimitive(iPoint),
                                 node_inlet.GetPrimitive(0));
+
+    /*--- Store the inlet state so the scalar (turbulence) inlet BC sees it
+     (CScalarSolver::BC_Supersonic_Inlet -> BC_Inlet reads GetCharacPrimVar). ---*/ // Added by RSCD
+    for (auto iVar = 0u; iVar < nPrimVar; iVar++)                                  // Added by RSCD
+      CharacPrimVar[val_marker](iVertex, iVar) = node_inlet.GetPrimitive(0)[iVar];  // Added by RSCD
 
     /*--- Pass supplementary info to CNumerics ---*/
     conv_numerics->SetdPdU(nodes->GetdPdU(iPoint), node_inlet.GetdPdU(0));
@@ -2316,6 +2320,11 @@ void CNEMOEulerSolver::BC_Supersonic_Inlet(
           nodes->GetThermalConductivity_ve(iPoint),
           nodes->GetThermalConductivity_ve(iPoint));
 
+      /*--- Turbulent kinetic energy (SST), interior value as for the other transport properties ---*/ // Added by RSCD
+      if (config->GetKind_Turb_Model() == TURB_MODEL::SST)                                       // Added by RSCD
+        visc_numerics->SetTurbKineticEnergy(solver_container[TURB_SOL]->GetNodes()->GetSolution(iPoint,0),  // Added by RSCD
+                                            solver_container[TURB_SOL]->GetNodes()->GetSolution(iPoint,0)); // Added by RSCD
+
       /*--- Compute and update residual ---*/
       auto residual = visc_numerics->ComputeResidual(config);
       LinSysRes.SubtractBlock(iPoint, residual);
@@ -2360,6 +2369,11 @@ void CNEMOEulerSolver::BC_Supersonic_Outlet(
                                 nodes->GetPrimitive(iPoint));
     conv_numerics->SetConservative(nodes->GetSolution(iPoint),
                                    nodes->GetSolution(iPoint));
+
+    /*--- Store the (extrapolated) outlet state so the scalar (turbulence) outlet BC sees it
+     (CScalarSolver::BC_Supersonic_Outlet -> BC_Outlet reads GetCharacPrimVar). ---*/   // Added by RSCD
+    for (auto iVar = 0u; iVar < nPrimVar; iVar++)                                      // Added by RSCD
+      CharacPrimVar[val_marker](iVertex, iVar) = nodes->GetPrimitive(iPoint, iVar);     // Added by RSCD
 
     /*--- Pass supplementary information to CNumerics ---*/
     conv_numerics->SetdPdU(nodes->GetdPdU(iPoint), nodes->GetdPdU(iPoint));

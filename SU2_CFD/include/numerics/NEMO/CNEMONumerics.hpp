@@ -134,6 +134,7 @@ public:
                           su2double val_eddy_viscosity,
                           su2double val_therm_conductivity,
                           su2double val_therm_conductivity_ve,
+                          su2double val_turb_ke, // Added by RSCD: TKE for the -2/3*rho*k stress term (SST)
                           const CConfig *config);
 
   /*!
@@ -223,22 +224,27 @@ public:
     su2double kve = val_thermal_conductivity_ve;
     su2double RuSI= UNIVERSAL_GAS_CONSTANT;
     su2double Ru  = 1000.0*RuSI;
-    const auto& Ds  = val_diffusion_coeff;
+    const auto& Ds_lam = val_diffusion_coeff; // Added by RSCD (laminar D_s; Ds(s) below adds D_t)
     const auto& hs = fluidmodel->ComputeSpeciesEnthalpy(T, Tve, val_Mean_Eve);
     const auto& Cvtr = fluidmodel->GetSpeciesCvTraRot();
     const auto& Ms = fluidmodel->GetSpeciesMolarMass();
     const auto& Cs = fluidmodel->GetSpeciesCharge();
 
     /* Added by RSCD ----*/
-    su2double Mass = 0.;
+    /*--- Mixture gas constant R_mix = Ru*sum(Y_s/M_s); mean species slots hold Y_s. ---*/ // Added by RSCD
+    su2double sumYoverM = 0.;                                                    // Added by RSCD
     for (auto iSpecies=0ul; iSpecies<nSpecies; iSpecies++)
-      Mass += val_Mean_PrimVar[RHOS_INDEX+iSpecies]*Ms[iSpecies];
+      sumYoverM += val_Mean_PrimVar[RHOS_INDEX+iSpecies]/Ms[iSpecies];           // Added by RSCD
 
     const su2double rho_mean = val_Mean_PrimVar[RHO_INDEX];
-    const su2double cp_tr = val_Mean_PrimVar[RHOCVTR_INDEX]/rho_mean + UNIVERSAL_GAS_CONSTANT*1000.0/Mass;
+    const su2double cp_tr = val_Mean_PrimVar[RHOCVTR_INDEX]/rho_mean + UNIVERSAL_GAS_CONSTANT*1000.0*sumYoverM; // Added by RSCD
     const su2double cp_ve = val_Mean_PrimVar[RHOCVVE_INDEX]/rho_mean;
     const su2double ktr_eff = ktr + val_eddy_viscosity*cp_tr/Prandtl_Turb;
     const su2double kve_eff = kve + val_eddy_viscosity*cp_ve/Prandtl_Turb;
+
+    /*--- Effective species diffusivity D_s + D_t, D_t = mu_t/(rho*Sc_t), mu_t frozen ---*/ // Added by RSCD
+    const su2double Dt = val_eddy_viscosity/(rho_mean*config->GetSchmidt_Number_Turbulent()); // Added by RSCD
+    auto Ds = [&](unsigned long s) { return Ds_lam[s] + Dt; };                               // Added by RSCD
 
     /*--- Calculate useful diffusion parameters ---*/
     // Mass fraction and summation of diffusion fluxes
@@ -253,9 +259,9 @@ public:
 
       // exclude electrons from the sums (ambipolar)
       if (iSpecies < nEl) continue;
-      sumY_i += Ds[iSpecies]*theta/dij*Ys_i[iSpecies];
-      sumY_j += Ds[iSpecies]*theta/dij*Ys_j[iSpecies];
-      sumY   += Ds[iSpecies]*theta/dij*(Ys_j[iSpecies]-Ys_i[iSpecies]);
+      sumY_i += Ds(iSpecies)*theta/dij*Ys_i[iSpecies]; // Added by RSCD
+      sumY_j += Ds(iSpecies)*theta/dij*Ys_j[iSpecies]; // Added by RSCD
+      sumY   += Ds(iSpecies)*theta/dij*(Ys_j[iSpecies]-Ys_i[iSpecies]); // Added by RSCD
     }
 
     su2double vel[MAXNDIM];
@@ -266,13 +272,13 @@ public:
       for (auto jSpecies  = 0; jSpecies < nSpecies; jSpecies++) {
 
         // do not include electrons for ambipolar
-        const su2double Ds_j = (jSpecies < nEl) ? 0.0 : Ds[jSpecies];
+        const su2double Ds_j = (jSpecies < nEl) ? 0.0 : Ds(jSpecies); // Added by RSCD
 
         // first term
-        dJdr_j[iSpecies][jSpecies] +=  0.5*(Ds[iSpecies]*theta/dij *
+        dJdr_j[iSpecies][jSpecies] +=  0.5*(Ds(iSpecies)*theta/dij * // Added by RSCD
                                            (Ys_j[iSpecies]*rho_i/rho_j +
                                             Ys_i[iSpecies]));
-        dJdr_i[iSpecies][jSpecies] += -0.5*(Ds[iSpecies]*theta/dij *
+        dJdr_i[iSpecies][jSpecies] += -0.5*(Ds(iSpecies)*theta/dij * // Added by RSCD
                                            (Ys_j[iSpecies] +
                                             Ys_i[iSpecies]*rho_j/rho_i));
 
@@ -289,8 +295,8 @@ public:
       }
 
       // first term
-      dJdr_j[iSpecies][iSpecies] += -0.5*Ds[iSpecies]*theta/dij*(1+rho_i/rho_j);
-      dJdr_i[iSpecies][iSpecies] +=  0.5*Ds[iSpecies]*theta/dij*(1+rho_j/rho_i);
+      dJdr_j[iSpecies][iSpecies] += -0.5*Ds(iSpecies)*theta/dij*(1+rho_i/rho_j); // Added by RSCD
+      dJdr_i[iSpecies][iSpecies] +=  0.5*Ds(iSpecies)*theta/dij*(1+rho_j/rho_i); // Added by RSCD
 
       // second term
       dJdr_j[iSpecies][iSpecies] += 0.25*(1.0+rho_i/rho_j)*sumY;
@@ -303,8 +309,8 @@ public:
         dJdr_i[0][jSpecies] = 0.0;
         dJdr_j[0][jSpecies] = 0.0;
         for (auto iSpecies = nEl; iSpecies < nSpecies; iSpecies++){
-          dJdr_i[0][jSpecies] += Ms[0]*Cs[iSpecies]/Ms[iSpecies]*dJdr_i[iSpecies][jSpecies];
-          dJdr_j[0][jSpecies] += Ms[0]*Cs[iSpecies]/Ms[iSpecies]*dJdr_j[iSpecies][jSpecies];
+          dJdr_i[0][jSpecies] += -Ms[0]/Cs[0]*Cs[iSpecies]/Ms[iSpecies]*dJdr_i[iSpecies][jSpecies]; // Added by RSCD (same value, C_e = -1; matches the flux)
+          dJdr_j[0][jSpecies] += -Ms[0]/Cs[0]*Cs[iSpecies]/Ms[iSpecies]*dJdr_j[iSpecies][jSpecies]; // Added by RSCD
         }
       }
     }

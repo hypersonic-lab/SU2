@@ -185,7 +185,7 @@ CNumerics::ResidualType<> CSource_NEMO::ComputeAxisymmetric(const CConfig *confi
   const auto& hs = fluidmodel->ComputeSpeciesEnthalpy(V_i[T_INDEX], V_i[TVE_INDEX], eve_i );
 
   const bool viscous = config->GetViscous();
-  const bool rans = (config->GetKind_Turb_Model() != TURB_MODEL::NONE);
+  const bool tkeNeeded = (config->GetKind_Turb_Model() == TURB_MODEL::SST); // Added by RSCD (only SST has k)
 
   /*--- Initialize residual and Jacobian arrays ---*/
   for (auto iVar = 0ul; iVar < nVar; iVar++) residual[iVar] = 0.0;
@@ -269,18 +269,35 @@ CNumerics::ResidualType<> CSource_NEMO::ComputeAxisymmetric(const CConfig *confi
 
   /*--- Compute residual for viscous portion of axisym flow ---*/
   if (viscous) {
-    if (!rans){ turb_ke_i = 0.0; }
+    if (!tkeNeeded){ turb_ke_i = 0.0; } // Added by RSCD
 
-    su2double Vector = 0.0;
-    for (auto iSpecies = 0ul; iSpecies < nHeavy; iSpecies++)
-      Vector += rho*Ds[iSpecies]*GV[RHOS_INDEX+iSpecies][1];
+    /*--- Turbulent species diffusivity D_t = mu_t/(rho*Sc_t) ---*/ // Added by RSCD
+    const su2double Dt = Eddy_Viscosity_i/(rho*config->GetSchmidt_Number_Turbulent()); // Added by RSCD
 
-    su2double Mass = 0.0;
+    /*--- Species diffusive fluxes in y, built exactly as in the edge viscous flux     // Added by RSCD
+     (CNEMONumerics::GetViscousProjFlux). Node gradients hold grad(rho_s), so          // Added by RSCD
+     dY_s/dy = (drho_s/dy - Y_s*drho/dy)/rho. Heavy species: Fick + mass-conserving    // Added by RSCD
+     correction; electrons (index 0) from the ambipolar condition. ---*/               // Added by RSCD
+    const auto& Cs = fluidmodel->GetSpeciesCharge();                                   // Added by RSCD
+    vector<su2double> Fy(nSpecies, 0.0);                                               // Added by RSCD
+    su2double Vector = 0.0;                                                            // Added by RSCD
+    for (auto iSpecies = nEl; iSpecies < nSpecies; iSpecies++) {                       // Added by RSCD
+      const su2double dYdy = (GV[RHOS_INDEX+iSpecies][1] - Y[iSpecies]*GV[RHO_INDEX][1])/rho; // Added by RSCD
+      Fy[iSpecies] = rho*(Ds[iSpecies]+Dt)*dYdy;                                       // Added by RSCD
+      Vector += Fy[iSpecies];                                                          // Added by RSCD
+    }                                                                                  // Added by RSCD
+    for (auto iSpecies = nEl; iSpecies < nSpecies; iSpecies++) {                       // Added by RSCD
+      Fy[iSpecies] -= Y[iSpecies]*Vector;                                              // Added by RSCD
+      if (nEl == 1) Fy[0] += -Ms[0]/Cs[0]*Fy[iSpecies]*Cs[iSpecies]/Ms[iSpecies];      // Added by RSCD (zero current: j_e = -(M_e/C_e) sum C_s j_s/M_s)
+    }                                                                                  // Added by RSCD
+
+    /*--- Mixture gas constant R_mix = Ru*sum(Y_s/M_s) ---*/ // Added by RSCD
+    su2double sumYoverM = 0.0;                              // Added by RSCD
     for (auto iSpecies=0ul; iSpecies<nSpecies; iSpecies++)
-      Mass += V_i[iSpecies]/rho*Ms[iSpecies];
+      sumYoverM += V_i[iSpecies]/rho/Ms[iSpecies];          // Added by RSCD
 
 //    const su2double heat_capacity_cp_i   = V_i[RHOCVTR_INDEX]/rho + Ru/Mass;
-    const su2double heat_capacity_tr_i = V_i[RHOCVTR_INDEX]/rho + Ru/Mass; //Added by RSCD
+    const su2double heat_capacity_tr_i = V_i[RHOCVTR_INDEX]/rho + Ru*sumYoverM; // Added by RSCD
     const su2double heat_capacity_ve_i = V_i[RHOCVVE_INDEX]/rho;           //Added by RSCD
     const su2double total_viscosity_i    = Laminar_Viscosity_i + Eddy_Viscosity_i;
 //    const su2double total_conductivity_i = ktr + kve + heat_capacity_cp_i*Eddy_Viscosity_i/Prandtl_Turb;
@@ -295,20 +312,24 @@ CNumerics::ResidualType<> CSource_NEMO::ComputeAxisymmetric(const CConfig *confi
     /*--- Enthalpy and vib-el energy transport due to y-direction diffusion---*/
     su2double sumJhs_y, sumJeve_y;
     sumJhs_y = sumJeve_y = 0.0;
-    for (auto iSpecies = 0ul; iSpecies < nHeavy; iSpecies++) {
-      sumJhs_y  += -(rho*Ds[iSpecies]*GV[RHOS_INDEX+iSpecies][1] - V_i[RHOS_INDEX+iSpecies]*Vector) * hs[iSpecies];
-      sumJeve_y += -(rho*Ds[iSpecies]*GV[RHOS_INDEX+iSpecies][1] - V_i[RHOS_INDEX+iSpecies]*Vector) * eve_i[iSpecies];
+    for (auto iSpecies = 0ul; iSpecies < nSpecies; iSpecies++) {   // Added by RSCD (all species, incl. electrons)
+      sumJhs_y  += -Fy[iSpecies] * hs[iSpecies];                   // Added by RSCD
+      sumJeve_y += -Fy[iSpecies] * eve_i[iSpecies];                // Added by RSCD
     }
 
+    /*--- Axisymmetric species diffusion source (1/y)*F_s,y ---*/   // Added by RSCD
     for (auto iSpecies = 0ul; iSpecies < nSpecies; iSpecies++)
-      residual[iSpecies] -= 0.0;
+      residual[iSpecies] -= Volume*yinv*Fy[iSpecies];               // Added by RSCD
     residual[nSpecies] -= Volume*(yinv*total_viscosity_i*(GV[nSpecies+2][1]+GV[nSpecies+3][0])
                                                          -TWO3*AuxVar_Grad_i[0][0]);
     residual[nSpecies+1] -= Volume*(yinv*total_viscosity_i*2*(GV[nSpecies+3][1]-v*yinv)
                                                              -TWO3*AuxVar_Grad_i[0][1]);
+    /*--- Energy: (1/y)(u*tau_xy + v*tau_yy), tau_yy = 2/3*mu_eff*(2 dv/dy - du/dx - v/y) - 2/3*rho*k.
+     The -2/3*rho*k*v term is not multiplied by mu_eff (it was inside the mu_eff factor with a + sign). ---*/ // Added by RSCD
     residual[nSpecies+2] -= Volume*(yinv*(-sumJhs_y + total_viscosity_i*(u*(GV[nSpecies+3][0]+GV[nSpecies+2][1])
                                                                         +v*TWO3*(2*GV[nSpecies+3][1]-GV[nSpecies+2][0]
-                                                                        -v*yinv+rho*turb_ke_i))-qy_t)
+                                                                        -v*yinv))
+                                                                        -TWO3*v*rho*turb_ke_i - qy_t)       // Added by RSCD
                                                                         -TWO3*(AuxVar_Grad_i[1][1]+AuxVar_Grad_i[2][0]));
     residual[nSpecies+3] -= Volume*(yinv*(-sumJeve_y -qy_ve));
   }

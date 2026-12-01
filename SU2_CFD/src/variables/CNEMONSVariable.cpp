@@ -78,14 +78,20 @@ CNEMONSVariable::CNEMONSVariable(su2double val_pressure,
 
 bool CNEMONSVariable::SetPrimVar(unsigned long iPoint, CFluidModel *FluidModel) {
 
-  fluidmodel = static_cast<CNEMOGas*>(FluidModel);
+  /*--- Laminar flow: no turbulent kinetic energy in the total energy. ---*/
+  return SetPrimVar(iPoint, 0.0, static_cast<CNEMOGas*>(FluidModel)); // Added by RSCD
+}
+
+bool CNEMONSVariable::SetPrimVar(unsigned long iPoint, su2double turb_ke, CNEMOGas *FluidModel) {
+
+  fluidmodel = FluidModel; // Added by RSCD
 
   /*--- Save temperatures (Newton initial guess) before attempting the update ---*/
-  const su2double T_save   = Primitive(iPoint, nSpecies);    // T_INDEX
-  const su2double Tve_save = Primitive(iPoint, nSpecies+1);  // TVE_INDEX
+  const su2double T_save   = Primitive(iPoint, nSpecies);    // T_INDEX   // Added by RSCD
+  const su2double Tve_save = Primitive(iPoint, nSpecies+1);  // TVE_INDEX // Added by RSCD
 
   /*--- Convert conserved to primitive variables ---*/
-  bool nonPhys = Cons2PrimVar(Solution[iPoint], Primitive[iPoint], dPdU[iPoint], dTdU[iPoint], dTvedU[iPoint], eves[iPoint], Cvves[iPoint]);
+  bool nonPhys = Cons2PrimVar(Solution[iPoint], Primitive[iPoint], dPdU[iPoint], dTdU[iPoint], dTvedU[iPoint], eves[iPoint], Cvves[iPoint], turb_ke); // Added by RSCD
 
   /*--- Reset solution to previous one, if nonphys ---*/
   if (nonPhys) {
@@ -93,55 +99,11 @@ bool CNEMONSVariable::SetPrimVar(unsigned long iPoint, CFluidModel *FluidModel) 
       Solution(iPoint,iVar) = Solution_Old(iPoint,iVar);
 
     /*--- Restore the good temperatures so the retry starts from a valid guess ---*/
-    Primitive(iPoint, nSpecies)   = T_save;
-    Primitive(iPoint, nSpecies+1) = Tve_save;
+    Primitive(iPoint, nSpecies)   = T_save;   // Added by RSCD
+    Primitive(iPoint, nSpecies+1) = Tve_save; // Added by RSCD
 
     /*--- Recompute Primitive from previous solution ---*/
-    Cons2PrimVar(Solution[iPoint], Primitive[iPoint], dPdU[iPoint], dTdU[iPoint], dTvedU[iPoint], eves[iPoint], Cvves[iPoint]);
-  }
-
-  /*--- Set additional point quantities ---*/
-  Gamma(iPoint) = fluidmodel->ComputeGamma();
-
-  SetVelocity2(iPoint);
-
-  const auto& Ds = fluidmodel->GetDiffusionCoeff();
-  for (auto iSpecies = 0u; iSpecies < nSpecies; iSpecies++)
-    DiffusionCoeff(iPoint, iSpecies) = Ds[iSpecies];
-
-  su2double T   =  Primitive(iPoint,nSpecies);
-  su2double Tve =  Primitive(iPoint,nSpecies+1);
-
-  su2double* val_eves = GetEve(iPoint);
-  const auto& hs = fluidmodel->ComputeSpeciesEnthalpy(T, Tve, val_eves);
-  for (auto iSpecies = 0u; iSpecies < nSpecies; iSpecies++)
-    Enthalpys(iPoint, iSpecies) = hs[iSpecies];
-
-  LaminarViscosity(iPoint) = fluidmodel->GetViscosity();
-
-  const auto& thermalconductivities = fluidmodel->GetThermalConductivities();
-  ThermalCond(iPoint)      = thermalconductivities[0];
-  ThermalCond_ve(iPoint)   = thermalconductivities[1];
-
-  Primitive(iPoint, LAM_VISC_INDEX) = LaminarViscosity(iPoint);
-
-  return nonPhys;
-}
-
-bool CNEMONSVariable::SetPrimVar(unsigned long iPoint, su2double turb_ke, CNEMOGas *FluidModel) {
-
-  fluidmodel = static_cast<CNEMOGas*>(FluidModel);
-
-  /*--- Convert conserved to primitive variables ---*/
-  bool nonPhys = Cons2PrimVar(Solution[iPoint], Primitive[iPoint], dPdU[iPoint], dTdU[iPoint], dTvedU[iPoint], eves[iPoint], Cvves[iPoint], turb_ke);
-
-  /*--- Reset solution to previous one, if nonphys ---*/
-  if (nonPhys) {
-    for (auto iVar = 0u; iVar < nVar; iVar++)
-      Solution(iPoint,iVar) = Solution_Old(iPoint,iVar);
-
-    /*--- Recompute Primitive from previous solution ---*/
-    Cons2PrimVar(Solution[iPoint], Primitive[iPoint], dPdU[iPoint], dTdU[iPoint], dTvedU[iPoint], eves[iPoint], Cvves[iPoint], turb_ke);
+    Cons2PrimVar(Solution[iPoint], Primitive[iPoint], dPdU[iPoint], dTdU[iPoint], dTvedU[iPoint], eves[iPoint], Cvves[iPoint], turb_ke); // Added by RSCD
   }
 
   /*--- Set additional point quantities ---*/

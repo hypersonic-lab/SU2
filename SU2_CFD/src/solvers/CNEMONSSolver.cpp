@@ -180,6 +180,10 @@ void CNEMONSSolver::Viscous_Residual(CGeometry *geometry,
   const bool implicit = (config->GetKind_TimeIntScheme() == EULER_IMPLICIT);
   CNumerics* numerics = numerics_container[VISC_TERM];
 
+  const bool tkeNeeded = (config->GetKind_Turb_Model() == TURB_MODEL::SST) &&      // Added by RSCD
+                         (solver_container[TURB_SOL] != nullptr);                  // Added by RSCD
+  const CVariable* turbNodes = tkeNeeded ? solver_container[TURB_SOL]->GetNodes() : nullptr; // Added by RSCD
+
   for (auto iEdge = 0ul; iEdge < geometry->GetnEdge(); iEdge++) {
 
     /*--- Points, coordinates and normal vector in edge ---*/
@@ -215,6 +219,11 @@ void CNEMONSSolver::Viscous_Residual(CGeometry *geometry,
     /*--- Eddy viscosity ---*/
     numerics->SetEddyViscosity(nodes->GetEddyViscosity(iPoint),
                                nodes->GetEddyViscosity(jPoint) );
+
+    /*--- Turbulent kinetic energy (SST) for the -2/3*rho*k stress term ---*/ // Added by RSCD
+    if (tkeNeeded)                                                            // Added by RSCD
+      numerics->SetTurbKineticEnergy(turbNodes->GetSolution(iPoint,0),        // Added by RSCD
+                                     turbNodes->GetSolution(jPoint,0));       // Added by RSCD
 
     /*--- Thermal conductivity ---*/
     numerics->SetThermalConductivity(nodes->GetThermalConductivity(iPoint),

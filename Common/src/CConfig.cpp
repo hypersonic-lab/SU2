@@ -3588,6 +3588,14 @@ void CConfig::SetPostprocessing(SU2_COMPONENT val_software, unsigned short val_i
     SU2_MPI::Error("COMPRESSIBILITY-WILCOX only supported for SOLVER= RANS", CURRENT_FUNCTION);
   }
 
+  /*--- QCR2000 is implemented in the perfect-gas viscous flux only; the NEMO viscous flux would
+   silently ignore it (while wall skin friction would still apply it). The solver may still be
+   NEMO_NAVIER_STOKES here, it is switched to NEMO_RANS further below. ---*/                     // Added by RSCD
+  if ((Kind_Solver == MAIN_SOLVER::NEMO_NAVIER_STOKES || Kind_Solver == MAIN_SOLVER::NEMO_RANS) &&  // Added by RSCD
+      Kind_Turb_Model == TURB_MODEL::SA && saParsedOptions.qcr2000) {                             // Added by RSCD
+    SU2_MPI::Error("SA_OPTIONS= QCR2000 is not supported by the NEMO solvers.", CURRENT_FUNCTION); // Added by RSCD
+  }                                                                                               // Added by RSCD
+
   /*--- Postprocess LM_OPTIONS into structure. ---*/
   if (Kind_Trans_Model == TURB_TRANS_MODEL::LM) {
     lmParsedOptions = ParseLMOptions(LM_Options, nLM_Options, rank, Kind_Turb_Model);
@@ -6485,6 +6493,23 @@ void CConfig::SetOutput(SU2_COMPONENT val_software, unsigned short val_izone) {
         break;
       case MAIN_SOLVER::NEMO_RANS:
         if (Kind_Regime == ENUM_REGIME::COMPRESSIBLE) cout << "Compressible two-temperature thermochemical non-equilibrium RANS equations." << endl;
+        /*--- Turbulence model in use (compact form of the RANS printout above) ---*/                       // Added by RSCD
+        cout << "Turbulence model: ";                                                                      // Added by RSCD
+        if (Kind_Turb_Model == TURB_MODEL::SA) {                                                           // Added by RSCD
+          if (saParsedOptions.version == SA_OPTIONS::NEG) cout << "Negative-";                             // Added by RSCD
+          if (saParsedOptions.version == SA_OPTIONS::EDW) cout << "Edwards-";                              // Added by RSCD
+          cout << "Spalart-Allmaras";                                                                      // Added by RSCD
+          if (!saParsedOptions.ft2) cout << "-noft2";                                                      // Added by RSCD
+          if (saParsedOptions.rot)  cout << "-R";                                                          // Added by RSCD
+          if (saParsedOptions.comp) cout << "-comp";                                                       // Added by RSCD
+          if (saParsedOptions.bc)   cout << "-BCM";                                                        // Added by RSCD
+        } else if (Kind_Turb_Model == TURB_MODEL::SST) {                                                   // Added by RSCD
+          cout << "Menter's k-omega SST" << (sstParsedOptions.version == SST_OPTIONS::V1994 ? "-1994" : "-2003"); // Added by RSCD
+          if (sstParsedOptions.modified)   cout << "m";                                                    // Added by RSCD
+          if (sstParsedOptions.compWilcox) cout << " with compressibility correction of Wilcox";           // Added by RSCD
+          if (sstParsedOptions.compSarkar) cout << " with compressibility correction of Sarkar";           // Added by RSCD
+        }                                                                                                  // Added by RSCD
+        cout << "." << endl;                                                                               // Added by RSCD
         if (Kind_FluidModel == SU2_NONEQ){
           if ((GasModel != "N2") && (GasModel != "AIR-5") && (GasModel != "AIR-7") && (GasModel != "ARGON"))
           SU2_MPI::Error("The GAS_MODEL given is unavailable using CSU2TCLIB. Choose one of the options: N2, AIR-5, AIR-7, or ARGON.", CURRENT_FUNCTION);
