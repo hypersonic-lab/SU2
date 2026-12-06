@@ -1055,7 +1055,7 @@ void CNEMONSSolver::BC_SolidFuel_Wall(CGeometry *geometry,
       if (rdot > 1.0e-3){
         rdot = 1.0e-3;
         mdot_s = 1.0e-3 * 900;
-        std::cout << "Warning: Regression rate limited for stability" << std::endl;
+        // std::cout << "Warning: Regression rate limited for stability" << std::endl;
       }
       /*--- Store the Blowing Velocity at the wall ---*/
       for (auto iDim = 0ul; iDim < nDim; iDim++){
